@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         B站二刷助手 · 播放与导出
 // @namespace    https://github.com/neekoneekoa/bili-rewatch-tools
-// @version      2.0.0
-// @description  二刷循环、片头片尾、快进快捷键、精细倍速、已有字幕识别、封面和弹幕导出
-// @author       neekoneekoa; original: Aju-Alkaid
+// @version      2.1.0
+// @description  二刷从头连播、片头片尾、快进快捷键、精细倍速、已有字幕识别、封面和弹幕导出
+// @author       妮蔻（原版：Aju-Alkaid）
 // @match        https://www.bilibili.com/video/*
 // @match        https://www.bilibili.com/list/*
 // @match        https://www.bilibili.com/bangumi/play/*
@@ -25,12 +25,13 @@
  */
 (function () {
   'use strict';
+  const VERSION = '2.1.0';
   const RATES = [0.1, 0.2, 0.5, 1, 1.25, 1.5, 2, 3, 5, 10, 16];
   const DEFAULTS = Object.freeze({ rewatch: false, intro: 0, outro: 0, jump: 90,
-    jumpKey: 'KeyJ', subtitleKey: 'KeyC', restart: true, subtitles: false, rate: 1 });
+    jumpKey: 'KeyJ', subtitleKey: 'KeyC', subtitles: false, rate: 1 });
   function normalize(value = {}) {
     const result = { ...DEFAULTS };
-    for (const k of ['rewatch', 'restart', 'subtitles']) if (typeof value[k] === 'boolean') result[k] = value[k];
+    for (const k of ['rewatch', 'subtitles']) if (typeof value[k] === 'boolean') result[k] = value[k];
     for (const k of ['intro', 'outro', 'jump']) if (Number.isFinite(Number(value[k]))) result[k] = Math.max(0, Math.min(7200, Number(value[k])));
     for (const k of ['jumpKey', 'subtitleKey']) if (/^(Key[A-Z]|Digit\d|F[1-9]\d?)$/.test(value[k] || '')) result[k] = value[k];
     if (RATES.includes(Number(value.rate))) result.rate = Number(value.rate);
@@ -56,7 +57,7 @@
   let config = normalize(saved.global);
   let profiles = saved.profiles && typeof saved.profiles === 'object' ? saved.profiles : {};
   let scope = ''; let identity = ''; let generation = 0;
-  let video = null; let controller = null; let originalLoop = false; let startUntil = 0;
+  let video = null; let controller = null; let startUntil = 0;
   let startClock = 0; let startPosition = 0;
   let initialized = false; let tailHandled = false; let recording = '';
   let tracks = []; let cues = []; let subtitleIndex = -1; let subtitleRequest = 0;
@@ -74,13 +75,12 @@
   </style>
   <button id="gear" aria-expanded="false">⚙ 二刷助手</button>
   <section id="panel" hidden aria-label="B站二刷助手设置">
-    <h2>B站二刷助手</h2><p class="muted">播放节奏，由你决定 · v2.0.0</p>
+    <h2>B站二刷助手</h2><p class="muted">播放节奏，由你决定 · v${VERSION}</p><p class="muted">作者：妮蔻<br>抖音名：妮蔻希望大家天天开心<br>欢迎相互交流</p>
     <label class="row">开启二刷模式<input type="checkbox" data-key="rewatch"></label>
-    <p class="muted">默认关闭。开启后循环当前视频；到结尾或片尾阈值，回到设定的片头之后。请同时关闭 B站播放器的自动连播。</p>
-    <label class="row">每次打开从头播放<input type="checkbox" data-key="restart"></label>
+    <p class="muted">默认关闭。开启后，每集从头开始并跳过指定片头，不续播该集历史位置；播完由 B站连播进入下一集。关闭后保留 B站历史进度。连续观看请开启 B站自动连播。</p>
     <label class="row">片头跳过（秒）<input type="number" min="0" max="7200" step="1" data-key="intro"></label>
     <label class="row">片尾自动跳过（秒）<input type="number" min="0" max="7200" step="1" data-key="outro"></label>
-    <p class="muted">片尾按“距结束还剩多少秒”设置。非二刷时跳到结束，是否下一集由 B站连播设置决定。0 表示关闭。时长冲突时不自动跳片尾。</p>
+    <p class="muted">片尾按“距结束还剩多少秒”设置。跳到结束，是否下一集由 B站连播设置决定。0 表示关闭。时长冲突时不自动跳片尾。</p>
     <h3>快捷键快进</h3>
     <label class="row">每次快进（秒）<input type="number" min="0" max="7200" data-key="jump"></label>
     <div class="row"><span>快进快捷键</span><button id="record-jump"></button></div>
@@ -124,7 +124,7 @@
       $('#rate-status').textContent = `实际速度：${video.playbackRate}×${config.rate < 0.25 || config.rate > 4 ? '（部分浏览器在此速度下不输出声音）' : ''}`;
     } catch { notify(`当前浏览器不支持 ${config.rate}×，请选其他速度。`); }
   }
-  function syncLoop() { if (video) video.loop = config.rewatch ? true : originalLoop; }
+
   $('#gear').onclick = () => { const p = $('#panel'); p.hidden = !p.hidden; $('#gear').setAttribute('aria-expanded', String(!p.hidden)); if (!p.hidden) render(); };
   for (const rate of RATES) {
     const b = document.createElement('button'); b.textContent = `${rate}×`; b.dataset.rate = rate;
@@ -132,13 +132,13 @@
   }
   for (const input of ui.querySelectorAll('[data-key]')) input.onchange = () => {
     config = normalize({ ...config, [input.dataset.key]: input.type === 'checkbox' ? input.checked : input.value });
-    persist(); syncLoop(); render(); if (input.dataset.key === 'subtitles') { if (config.subtitles) run(detectSubtitles); else clearCaption(); }
+    persist(); if (!config.rewatch) startUntil = 0; render(); if (input.dataset.key === 'subtitles') { if (config.subtitles) run(detectSubtitles); else clearCaption(); }
   };
   $('#per-video').onchange = (e) => {
     if (!scope) { e.target.checked = false; return notify('当前视频信息还没加载完成。'); }
     if (e.target.checked) profiles[scope] = { ...config };
     else { delete profiles[scope]; config = normalize(saved.global); }
-    persist(); syncLoop(); applyRate(); render();
+    persist(); startUntil = 0; applyRate(); render();
   };
   $('#record-jump').onclick = () => { recording = 'jumpKey'; render(); };
   $('#record-subtitle').onclick = () => { recording = 'subtitleKey'; render(); };
@@ -298,18 +298,18 @@
     status('已列出页面直接提供的资源。分离的画面轨和声音轨需分别保存，再用本地工具合并。直链可能过期。');
   });
 
-  function restartPlayback() { tailHandled = false; seek(introTarget(video.duration, config.intro)); const promise = video.play(); promise?.catch(() => notify('浏览器阻止了自动播放，请点击播放继续二刷。')); }
   function applyStart() {
     if (!video || !Number.isFinite(video.duration) || video.duration <= 1) return;
+    if (!config.rewatch) { initialized = true; startUntil = 0; return; }
     const target = introTarget(video.duration, config.intro);
     if (!initialized) {
       initialized = true; startClock = performance.now(); startUntil = startClock + 6000;
-      startPosition = config.restart ? target : Math.max(target, video.currentTime);
-      if (config.restart || video.currentTime < target) seek(startPosition);
-      applyRate(); syncLoop(); return;
+      startPosition = target;
+      seek(startPosition);
+      applyRate(); return;
     }
     // Allow normal playback to advance; only reject implausible startup restoration jumps.
-    if (performance.now() < startUntil && config.restart) {
+    if (performance.now() < startUntil && config.rewatch) {
       const maximum = startPosition + (performance.now() - startClock) / 1000 * config.rate + 3;
       if (video.currentTime > maximum) seek(startPosition);
     }
@@ -319,23 +319,19 @@
     if (tailHandled && video.currentTime < video.duration - config.outro - 1) tailHandled = false;
     if (!tailHandled && !video.paused && tailReached(video.currentTime, video.duration, config)) {
       tailHandled = true; startUntil = 0;
-      if (config.rewatch) restartPlayback(); else seek(video.duration);
+      seek(video.duration);
     }
-    if (config.rewatch && video.currentTime < config.intro && initialized && startUntil === 0 && video.currentTime < 0.5) seek(introTarget(video.duration, config.intro));
   }
   function resetPlayback() { initialized = false; startUntil = 0; tailHandled = false; }
   function bind(next) {
     if (next === video) return;
-    if (video) video.loop = originalLoop;
     controller?.abort(); controller = new AbortController(); video = next; resetPlayback();
     if (!video) return;
-    originalLoop = video.loop; syncLoop();
     const options = { signal: controller.signal };
     for (const name of ['loadedmetadata', 'canplay', 'playing']) video.addEventListener(name, applyStart, options);
     video.addEventListener('loadstart', resetPlayback, options);
     video.addEventListener('timeupdate', onTime, options);
     video.addEventListener('seeked', updateCaption, options);
-    video.addEventListener('ended', (e) => { if (config.rewatch) { e.stopImmediatePropagation(); startUntil = 0; restartPlayback(); } }, { ...options, capture: true });
     // A user interaction cancels the startup reset window so manual seeking stays possible.
     video.closest('.bpx-player-container')?.addEventListener('pointerdown', () => { startUntil = 0; }, options);
     applyStart();
@@ -350,10 +346,9 @@
         identity = id; generation++; ++subtitleRequest; clearCaption(); tracks = []; subtitleIndex = -1;
         $('#subtitle-track').replaceChildren(new Option('尚未检测', '')); $('#media-list').replaceChildren();
         scope = data.season ? `番剧 ${data.season}` : data.bvid ? `视频 ${data.bvid}` : location.pathname;
-        config = normalize(profiles[scope] || saved.global); resetPlayback(); syncLoop(); applyRate(); render(); applyStart();
+        config = normalize(profiles[scope] || saved.global); resetPlayback(); applyRate(); render(); applyStart();
         if (config.subtitles) await detectSubtitles();
       }
-      if (video && config.rewatch && !video.loop) video.loop = true;
     } catch (e) { status(e.message); } finally { refreshing = false; }
   }
   document.addEventListener('fullscreenchange', () => { (document.fullscreenElement || document.body).append(host); });

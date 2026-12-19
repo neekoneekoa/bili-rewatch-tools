@@ -1,1 +1,14 @@
-{"name":"bili-rewatch-tools","version":"2.0.0","private":true,"description":"Bilibili playback and export userscript","scripts":{"test":"node --test tests/*.test.cjs","check":"node --check bili-rewatch-tools.user.js"},"license":"MIT","devDependencies":{"jsdom":"^31.3.0"}}
+{
+  "name": "bili-rewatch-tools",
+  "version": "2.1.0",
+  "private": true,
+  "description": "Bilibili playback and export userscript",
+  "scripts": {
+    "test": "node --test tests/*.test.cjs",
+    "check": "node --check bili-rewatch-tools.user.js"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "jsdom": "^31.3.0"
+  }
+}
